@@ -16,6 +16,8 @@ const config = (overrides: Partial<Config> = {}): Config => ({
   httpPort: 3100,
   httpBind: "127.0.0.1",
   httpRateLimitPerMinute: 600,
+  httpAllowedHosts: [],
+  httpAllowedOrigins: [],
   logLevel: "error",
   uploadRoots: [],
   maxInFlight: 4,

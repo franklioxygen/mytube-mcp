@@ -22,7 +22,9 @@ This server holds credentials that can invoke MyTube actions. Run it as a single
 - Tool-supplied download URLs reject localhost, loopback, private IPv4, link-local, and private IPv6 addresses by default. Trusted LAN deployments can opt in with `MYTUBE_ALLOW_INTERNAL_URLS=true`.
 - Upload and subtitle paths are disabled unless they are inside `MCP_UPLOAD_ROOTS`. Paths are resolved with `realpath` to prevent symlink escapes.
 - HTTP transport binds to loopback by default. Non-loopback binds require `MCP_HTTP_BEARER_TOKEN` and should be placed behind a TLS reverse proxy.
-- HTTP requests are rate-limited per source IP and MCP sessions expire after five minutes of inactivity.
+- HTTP requests with an untrusted `Origin` are rejected with `403`. Without a bearer token, `Host` must also be localhost or listed in `MCP_HTTP_ALLOWED_HOSTS`, which blocks DNS rebinding.
+- HTTP requests are rate-limited per source IP. The transport is stateless, so there are no MCP sessions to steal or expire; every request is authenticated on its own.
+- Catalog responses carry `cacheScope: "private"`, so shared caches must not serve them across authorization contexts. Resource reads are marked immediately stale.
 
 ## Untrusted MyTube content
 

@@ -1,7 +1,7 @@
 # MCP Server for MyTube — Design Document
 
 Status: **Ready for implementation**
-Spec baseline: [Model Context Protocol 2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18)
+Spec baseline: [Model Context Protocol 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) (originally drafted against 2025-06-18; see `docs/design-implementation-notes.md` for what changed)
 Target product: [MyTube](https://github.com/franklioxygen/MyTube) v1.10.x (Express + TypeScript backend)
 
 ---
@@ -40,7 +40,7 @@ The server is a thin, security-focused **protocol bridge**: it translates MCP pr
 
 ---
 
-## 4. Background: MCP Primitives (2025-06-18)
+## 4. Background: MCP Primitives (2026-07-28)
 
 The MCP server exposes three server-side primitives:
 
@@ -60,7 +60,8 @@ Key spec behaviors the design relies on:
 - **Structured tool output** — `CallToolResult` returns `content` blocks (`text`, `image`, `resource`, `audio`) plus an optional structured `data` object.
 - **Progress notifications** — `notifications/progress` with `progressToken` for long-running tool calls. Used to stream download progress to the agent.
 - **Tool annotations** (readOnlyHint, destructiveHint, idempotentHint, openWorldHint) — clients use these for confirmation gating and UI hints.
-- **JSON-RPC 2.0** — request/response with optional batching removed in 2025-06-18.
+- **JSON-RPC 2.0** — request/response, without batching.
+- **Stateless requests** — no `initialize` handshake and no protocol sessions; each request carries its protocol version and client capabilities in `_meta`, and `server/discover` advertises the server.
 
 ---
 
@@ -170,7 +171,7 @@ MyTube downloads are fire-and-poll: `POST /api/download` returns `{ success, mes
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-**Language/runtime:** Node.js 20+ / TypeScript (matches MyTube's existing toolchain: `tsc`, `vitest`). Uses the official `@modelcontextprotocol/sdk` for protocol correctness.
+**Language/runtime:** Node.js 20+ / TypeScript (matches MyTube's existing toolchain: `tsc`, `vitest`). Uses the official v2 SDK packages (`@modelcontextprotocol/server`, `@modelcontextprotocol/node`) for protocol correctness.
 
 **Package layout (new repo or monorepo workspace `mcp/`):**
 
@@ -230,6 +231,8 @@ Resolved from environment variables (with optional `.env`), validated with **zod
 | `MCP_TRANSPORT` | no | `stdio` | `stdio` or `http`. |
 | `MCP_HTTP_PORT` | no | `3100` | Port for streamable-http transport. |
 | `MCP_HTTP_BIND` | no | `127.0.0.1` | Bind address. Default loopback — see §12 for remote exposure guidance. |
+| `MCP_HTTP_ALLOWED_HOSTS` | no | — | Comma-separated hostnames accepted in `Host` besides localhost. |
+| `MCP_HTTP_ALLOWED_ORIGINS` | no | — | Comma-separated hostnames accepted in `Origin` besides localhost. |
 | `MCP_LOG_LEVEL` | no | `info` | `error`/`warn`/`info`/`debug`. stdio logs go to stderr only (stdout is reserved for JSON-RPC). |
 
 **Config resolution rules:**
@@ -545,7 +548,7 @@ The server is spawned by the MCP client as a child process. It reads JSON-RPC fr
 
 ### 13.2 Streamable HTTP (remote)
 
-The server runs as a long-lived HTTP service. The single endpoint (e.g. `POST /mcp`) accepts JSON-RPC requests and may upgrade to SSE for streaming responses/notifications. Session management uses the `Mcp-Session-Id` header per spec.
+The server runs as a long-lived HTTP service. The single endpoint (e.g. `POST /mcp`) accepts JSON-RPC requests and may upgrade to SSE for streaming responses/notifications. The transport is stateless: there is no `Mcp-Session-Id`, and 2025-era clients are served from the same endpoint.
 
 **Security hardening for HTTP transport (mandatory — see §14):**
 
@@ -553,7 +556,7 @@ The server runs as a long-lived HTTP service. The single endpoint (e.g. `POST /m
 - Require TLS termination at a reverse proxy (nginx/Caddy) in front; refuse plain `http://` for non-loopback hosts.
 - Optional bearer-token gate (`MCP_HTTP_BEARER_TOKEN`): if set, every request must carry `Authorization: Bearer <token>`; mismatched → `401`. This protects the HTTP endpoint independently of MyTube credentials (defense in depth — without it, anyone reaching the HTTP endpoint could use the server's stored MyTube credentials).
 - Per-IP rate limiting (e.g., 600 req/min) to blunt abuse.
-- Session IDs are 256-bit random, single-use per connection, expire after 5 min idle.
+- `Origin` is always validated, and `Host` is validated when no bearer token protects the endpoint (DNS rebinding).
 
 ---
 
@@ -648,13 +651,13 @@ Sequenced for incremental delivery. Each phase is independently shippable.
 15. Prompts: `download-and-organize`, `audit-subscriptions`, `library-report`, `find-and-download`.
 
 ### Phase 4 — Streamable HTTP transport & hardening
-16. HTTP transport with `Mcp-Session-Id`, SSE upgrade.
+16. Stateless HTTP transport, SSE upgrade.
 17. Bearer gate, rate limit, loopback default.
 18. Dockerfile + `docker-compose.streamable-http.yml`.
 19. Destructive-tool confirmation middleware; `MCP_ALLOWED_TOOLS` allowlist; upload-path allowlist.
 
 ### Phase 5 — Polish
-20. Typed SDK usage verified against `@modelcontextprotocol/sdk` current version.
+20. Typed SDK usage verified against the current `@modelcontextprotocol/server` version.
 21. Integration test harness spinning up a real MyTube container.
 22. Documentation: README, security model, client config cookbook.
 
@@ -698,7 +701,7 @@ npm run lint
 
 - **npm package:** `mytube-mcp`, published with `bin: { "mytube-mcp": "dist/index.js" }` so `npx mytube-mcp` works.
 - **Docker image:** `ghcr.io/franklioxygen/mytube-mcp:latest`, multi-arch (amd64/arm64), non-root user, read-only root filesystem, `HEALTHCHECK` hitting a local `/healthz`.
-- **Versioning:** independent SemVer; the MCP protocol version advertised is `2025-06-18`. A compatibility matrix in the README tracks which MyTube backend versions are supported.
+- **Versioning:** independent SemVer; the MCP protocol version advertised is `2026-07-28`, with 2025-era clients still served. A compatibility matrix in the README tracks which MyTube backend versions are supported.
 - **No bundling of secrets** in the image; all config via env.
 
 ---
@@ -748,7 +751,7 @@ A standalone TypeScript MCP server acting as a protocol bridge to MyTube's HTTP 
 
 ## 22. Glossary
 
-- **MCP** — Model Context Protocol, an open JSON-RPC 2.0 protocol for connecting LLM applications to external tools/data. Spec version `2025-06-18`.
+- **MCP** — Model Context Protocol, an open JSON-RPC 2.0 protocol for connecting LLM applications to external tools/data. Spec version `2026-07-28`.
 - **Tool** — server-side function an agent may invoke; has side effects.
 - **Resource** — server-side, URI-addressed, read-only data.
 - **Prompt** — reusable, user-selected instruction template.
@@ -794,8 +797,8 @@ scan_files                     cleanup_temp_files
 
 ## Appendix C — References
 
-- MCP Specification (2025-06-18): https://modelcontextprotocol.io/specification/2025-06-18
-- MCP Tools: https://modelcontextprotocol.io/specification/2025-06-18/server/tools
+- MCP Specification (2026-07-28): https://modelcontextprotocol.io/specification/2026-07-28
+- MCP Tools: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 - MCP TypeScript SDK: https://github.com/modelcontextprotocol/typescript-sdk
 - MyTube API docs: `documents/en/api-endpoints.md`
 - MyTube route table: `backend/src/routes/api.ts`

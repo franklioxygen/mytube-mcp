@@ -1,5 +1,6 @@
-import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { ResourceNotFoundError, ResourceTemplate, type McpServer } from "@modelcontextprotocol/server";
 import type { Config } from "../config.js";
+import { MyTubeError } from "../mytube/errors.js";
 import { MyTubeApi } from "../mytube/endpoints.js";
 
 type ResourceMode = "api-key" | "admin-session";
@@ -24,7 +25,16 @@ export const registerResources = (server: McpServer, api: MyTubeApi, config: Con
       title: "MyTube video",
       description: "Full metadata for one MyTube library video.",
       mimeType: "application/json",
-    }, async (uri, variables) => jsonResource(uri, await api.getVideo(String(variables.id))));
+    }, async (uri, variables) => {
+      try {
+        return jsonResource(uri, await api.getVideo(String(variables.id)));
+      } catch (error) {
+        if (error instanceof MyTubeError && error.code === "MYTUBE_NOT_FOUND") {
+          throw new ResourceNotFoundError(uri.toString());
+        }
+        throw error;
+      }
+    });
     registered.push("mytube://library/videos/{id}");
 
     server.registerResource("library-collections", "mytube://library/collections", {
