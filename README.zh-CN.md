@@ -4,6 +4,8 @@
 
 `mytube-mcp` 是面向 [MyTube](https://github.com/franklioxygen/MyTube) 的独立 [Model Context Protocol](https://modelcontextprotocol.io/) 服务器。它把 MCP 工具、资源和提示转换为对 MyTube 现有 `/api/*` HTTP API 的鉴权调用，不直接访问 MyTube 的数据库或文件系统。
 
+本服务器实现 MCP [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) 版规范，同时继续支持仍以 `initialize` 握手的 2025 版客户端；stdio 与 Streamable HTTP 均如此，两类客户端都无需修改配置。
+
 ## 快速开始
 
 要求：Node.js 20 或更高版本，以及一个可访问的 MyTube 1.10.x 服务。
@@ -77,6 +79,8 @@ API key 模式只暴露 MyTube 当前 `allowApiKey: true` 的路由：`download_
 - `MYTUBE_BASE_URL` 必填。远程服务器必须使用 HTTPS；localhost、127.0.0.1、`*.local` 可使用本地 HTTP，也可以显式设置 `MYTUBE_ALLOW_INSECURE_TLS=true`。
 - `MYTUBE_AUTH_MODE` 默认为 `api-key`，也可以设置为 `admin-session`。
 - `MCP_TRANSPORT` 默认为 `stdio`；需要 Streamable HTTP 时设置为 `http`。
+- `MCP_HTTP_ALLOWED_ORIGINS` 和 `MCP_HTTP_ALLOWED_HOSTS` 用于扩展 HTTP 传输的 `Origin`、`Host` 白名单，默认只允许 localhost。
+- `MCP_MAX_IN_FLIGHT` 限制整个进程的并发工具调用数（默认 4）。仅在两次轮询之间等待的下载不占用名额。
 - 使用上传工具前必须设置 `MCP_UPLOAD_ROOTS`。服务器会拒绝超出目录的路径以及通过符号链接逃逸的路径。
 - 只有在确实需要向 MyTube 发送可信的局域网/私有地址时，才设置 `MYTUBE_ALLOW_INTERNAL_URLS=true`。
 
@@ -90,7 +94,7 @@ MCP_HTTP_BEARER_TOKEN='使用足够长的随机 token' \
 npx -y mytube-mcp
 ```
 
-端点为 `POST /mcp`，健康检查为 `GET /healthz`。默认绑定回环地址。远程使用时应在 TLS 反向代理后运行并设置 `MCP_HTTP_BEARER_TOKEN`；非回环绑定没有 bearer token 会被拒绝。详见 [docs/transport.md](docs/transport.md)。
+端点为 `POST /mcp`，健康检查为 `GET /healthz`。传输是无状态的：不再使用 `Mcp-Session-Id`，任一实例都能处理任一请求。默认绑定回环地址。远程使用时应在 TLS 反向代理后运行并设置 `MCP_HTTP_BEARER_TOKEN`；非回环绑定没有 bearer token 会被拒绝。详见 [docs/transport.md](docs/transport.md)。
 
 ## Docker
 

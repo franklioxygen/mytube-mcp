@@ -1,5 +1,5 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { CallToolResult, McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Config } from "../config.js";
 import { createLogger, summarizeArgs, type Logger } from "../logging.js";
@@ -9,20 +9,19 @@ import { MyTubeApi } from "../mytube/endpoints.js";
 
 type Mode = "api-key" | "admin-session";
 
-type ToolExtra = {
-  signal: AbortSignal;
-  requestId: string | number;
-  _meta?: Record<string, unknown>;
-  sendNotification: (notification: { method: string; params?: Record<string, unknown> }) => Promise<void>;
-};
-
-type ToolHandler = (api: MyTubeApi, args: Record<string, unknown>, extra: ToolExtra, config: Config) => Promise<Record<string, unknown>>;
+type ToolHandler = (
+  api: MyTubeApi,
+  args: Record<string, unknown>,
+  ctx: ServerContext,
+  config: Config,
+  limiter: ConcurrencyLimiter,
+) => Promise<Record<string, unknown>>;
 
 interface ToolDefinition {
   name: string;
   description: string;
   modes: Mode[];
-  schema: z.ZodTypeAny;
+  schema: z.ZodObject;
   annotations: {
     readOnlyHint?: boolean;
     destructiveHint?: boolean;
@@ -39,26 +38,17 @@ const record = z.record(z.string(), z.unknown());
 
 const result = (data: Record<string, unknown>): Record<string, unknown> => data;
 
-const sleep = async (milliseconds: number, signal: AbortSignal): Promise<void> => {
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, milliseconds);
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(new Error("Tool call was cancelled by the MCP client."));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-};
-
 const awaitDownload = async (
   api: MyTubeApi,
   downloadId: string,
   timeoutMs: number,
   intervalMs: number,
-  extra: ToolExtra,
+  ctx: ServerContext,
+  limiter: ConcurrencyLimiter,
 ): Promise<Record<string, unknown>> => {
   const startedAt = Date.now();
-  const progressToken = extra._meta?.progressToken;
+  const progressToken = ctx.mcpReq._meta?.progressToken;
+  let reportedProgress = -1;
   while (Date.now() - startedAt <= timeoutMs) {
     const status = await api.getDownloadStatus();
     const active = Array.isArray(status.activeDownloads) ? status.activeDownloads : [];
@@ -67,8 +57,10 @@ const awaitDownload = async (
     if (task) {
       const rawProgress = Number(task.progress);
       const progress = Number.isFinite(rawProgress) ? Math.max(0, Math.min(100, rawProgress)) : 0;
-      if (typeof progressToken === "string" || typeof progressToken === "number") {
-        await extra.sendNotification({
+      // The spec requires progress to increase with every notification for a token.
+      if (progressToken !== undefined && progress > reportedProgress) {
+        reportedProgress = progress;
+        await ctx.mcpReq.notify({
           method: "notifications/progress",
           params: {
             progressToken,
@@ -91,7 +83,7 @@ const awaitDownload = async (
         });
       }
     }
-    await sleep(intervalMs, extra.signal);
+    await limiter.yieldDuring(() => sleep(intervalMs, undefined, { signal: ctx.mcpReq.signal }));
   }
   return result({ downloadId, state: "still_running", message: "The download is still running; use get_download_status to continue polling." });
 };
@@ -116,7 +108,7 @@ const runTool = async (
   definition: ToolDefinition,
   api: MyTubeApi,
   args: Record<string, unknown>,
-  extra: ToolExtra,
+  ctx: ServerContext,
   config: Config,
   limiter: ConcurrencyLimiter,
   logger: Logger,
@@ -124,7 +116,11 @@ const runTool = async (
   const startedAt = Date.now();
   logger.info("MCP tool invocation", { tool: definition.name, argsSummary: summarizeArgs(args) });
   try {
-    const data = await limiter.run(() => definition.handler(api, args, extra, config));
+    const data = await limiter.run(() => {
+      // The client may have cancelled while this call was queued for a slot.
+      ctx.mcpReq.signal.throwIfAborted();
+      return definition.handler(api, args, ctx, config, limiter);
+    });
     logger.info("MCP tool completed", { tool: definition.name, durationMs: Date.now() - startedAt, resultState: data.state });
     return makeToolResult(data);
   } catch (error) {
@@ -173,7 +169,7 @@ const definitions: ToolDefinition[] = [
       await_timeout_ms: z.number().int().positive().optional(),
     }),
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    handler: async (api, args, extra, config) => {
+    handler: async (api, args, ctx, config, limiter) => {
       const request = {
         youtubeUrl: String(args.url),
         downloadAllParts: args.download_all_parts as boolean | undefined,
@@ -188,7 +184,7 @@ const definitions: ToolDefinition[] = [
         return result({ ...started, downloadId, state: "queued" });
       }
       const timeout = Math.min(Number(args.await_timeout_ms ?? config.downloadPollTimeoutMs), config.downloadPollTimeoutMs);
-      return await awaitDownload(api, downloadId, timeout, config.downloadPollIntervalMs, extra);
+      return await awaitDownload(api, downloadId, timeout, config.downloadPollIntervalMs, ctx, limiter);
     },
   },
   {
@@ -582,8 +578,8 @@ export const registerTools = (
   api: MyTubeApi,
   config: Config,
   logger = createLogger(config),
+  limiter = new ConcurrencyLimiter(config.maxInFlight),
 ): string[] => {
-  const limiter = new ConcurrencyLimiter(config.maxInFlight);
   const active = definitions.filter((definition) =>
     definition.modes.includes(config.authMode) &&
     (!config.allowedTools || config.allowedTools.has(definition.name)),
@@ -593,10 +589,10 @@ export const registerTools = (
       definition.name,
       {
         description: definition.description,
-        inputSchema: definition.schema as any,
+        inputSchema: definition.schema,
         annotations: definition.annotations,
       },
-      async (args: any, extra: any) => runTool(definition, api, args as Record<string, unknown>, extra as ToolExtra, config, limiter, logger),
+      async (args, ctx) => runTool(definition, api, args, ctx, config, limiter, logger),
     );
   }
   return active.map((definition) => definition.name);

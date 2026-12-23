@@ -20,6 +20,8 @@ export interface Config {
   httpBind: string;
   httpBearerToken?: string;
   httpRateLimitPerMinute: number;
+  httpAllowedHosts: string[];
+  httpAllowedOrigins: string[];
   logLevel: LogLevel;
   allowedTools?: Set<string>;
   uploadRoots: string[];
@@ -47,6 +49,8 @@ const rawEnvSchema = z.object({
   MCP_HTTP_BIND: z.string().trim().min(1).default("127.0.0.1"),
   MCP_HTTP_BEARER_TOKEN: optionalString,
   MCP_HTTP_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(600),
+  MCP_HTTP_ALLOWED_HOSTS: z.string().optional(),
+  MCP_HTTP_ALLOWED_ORIGINS: z.string().optional(),
   MCP_LOG_LEVEL: z.enum(["error", "warn", "info", "debug"]).default("info"),
   MCP_ALLOWED_TOOLS: z.string().optional(),
   MCP_UPLOAD_ROOTS: z.string().optional(),
@@ -130,6 +134,8 @@ export const parseConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
     httpBind: raw.MCP_HTTP_BIND,
     httpBearerToken: raw.MCP_HTTP_BEARER_TOKEN,
     httpRateLimitPerMinute: raw.MCP_HTTP_RATE_LIMIT_PER_MINUTE,
+    httpAllowedHosts: parseCsv(raw.MCP_HTTP_ALLOWED_HOSTS?.toLowerCase()),
+    httpAllowedOrigins: parseCsv(raw.MCP_HTTP_ALLOWED_ORIGINS?.toLowerCase()),
     logLevel: raw.MCP_LOG_LEVEL,
     allowedTools: allowedTools.length > 0 ? new Set(allowedTools) : undefined,
     uploadRoots: parseCsv(raw.MCP_UPLOAD_ROOTS),
@@ -150,6 +156,8 @@ export const redactConfig = (config: Config): Record<string, unknown> => ({
   httpPort: config.httpPort,
   httpBind: config.httpBind,
   hasHttpBearerToken: Boolean(config.httpBearerToken),
+  httpAllowedHosts: config.httpAllowedHosts,
+  httpAllowedOrigins: config.httpAllowedOrigins,
   logLevel: config.logLevel,
   allowedTools: config.allowedTools ? [...config.allowedTools] : undefined,
   uploadRoots: config.uploadRoots,

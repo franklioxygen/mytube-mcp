@@ -28,6 +28,16 @@ describe("parseConfig", () => {
     expect(config.adminPassword).toBeUndefined();
   });
 
+  it("parses the HTTP host and origin allowlists as normalized hostnames", () => {
+    const base = { MYTUBE_BASE_URL: "https://mytube.example.com", MYTUBE_API_KEY: "key" };
+    expect(parseConfig(base)).toMatchObject({ httpAllowedHosts: [], httpAllowedOrigins: [] });
+    expect(parseConfig({
+      ...base,
+      MCP_HTTP_ALLOWED_HOSTS: "MCP.example.com, mcp2.example.com",
+      MCP_HTTP_ALLOWED_ORIGINS: "app.example.com",
+    })).toMatchObject({ httpAllowedHosts: ["mcp.example.com", "mcp2.example.com"], httpAllowedOrigins: ["app.example.com"] });
+  });
+
   it("does not expose secrets in the startup summary", () => {
     const config = parseConfig({
       MYTUBE_BASE_URL: "https://mytube.example.com",

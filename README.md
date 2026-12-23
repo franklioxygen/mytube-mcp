@@ -4,6 +4,8 @@
 
 `mytube-mcp` is a standalone [Model Context Protocol](https://modelcontextprotocol.io/) server for [MyTube](https://github.com/franklioxygen/MyTube). It translates MCP tools, resources, and prompts into authenticated calls to MyTube’s existing `/api/*` HTTP API. It does not access MyTube’s database or filesystem directly.
 
+It implements MCP revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) and also serves 2025-era clients that still open with `initialize`, over both stdio and Streamable HTTP. No client configuration changes are needed for either.
+
 ## Quick start
 
 Requirements: Node.js 20 or newer and a reachable MyTube 1.10.x server.
@@ -77,6 +79,8 @@ Copy [.env.example](.env.example) for the complete list. Important settings:
 - `MYTUBE_BASE_URL` is required. HTTPS is required for remote MyTube servers; local HTTP is allowed for localhost/127.0.0.1/`*.local`, or explicitly with `MYTUBE_ALLOW_INSECURE_TLS=true`.
 - `MYTUBE_AUTH_MODE` is `api-key` by default or `admin-session`.
 - `MCP_TRANSPORT` is `stdio` by default. Set it to `http` for Streamable HTTP.
+- `MCP_HTTP_ALLOWED_ORIGINS` and `MCP_HTTP_ALLOWED_HOSTS` extend the localhost-only `Origin` and `Host` allowlists of the HTTP transport.
+- `MCP_MAX_IN_FLIGHT` caps concurrent tool calls for the whole process (default 4). A download that is only waiting between polls does not occupy a slot.
 - `MCP_UPLOAD_ROOTS` must contain one or more directories before upload tools are enabled operationally. Symlink escapes are rejected.
 - `MYTUBE_ALLOW_INTERNAL_URLS=true` is required if trusted LAN/private URLs must be sent to MyTube.
 
@@ -90,7 +94,7 @@ MCP_HTTP_BEARER_TOKEN='use-a-long-random-token' \
 npx -y mytube-mcp
 ```
 
-The endpoint is `POST /mcp` and the health check is `GET /healthz`. Bind to loopback by default. For remote access, put the server behind TLS termination and set `MCP_HTTP_BEARER_TOKEN`; non-loopback binds without a bearer token are rejected. See [docs/transport.md](docs/transport.md).
+The endpoint is `POST /mcp` and the health check is `GET /healthz`. The transport is stateless: there is no `Mcp-Session-Id`, and any instance can answer any request. Bind to loopback by default. For remote access, put the server behind TLS termination and set `MCP_HTTP_BEARER_TOKEN`; non-loopback binds without a bearer token are rejected. See [docs/transport.md](docs/transport.md).
 
 ## Docker
 

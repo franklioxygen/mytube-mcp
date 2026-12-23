@@ -3,7 +3,7 @@ import { parseConfig, redactConfig } from "./config.js";
 import { createLogger } from "./logging.js";
 import { MyTubeClient } from "./mytube/client.js";
 import { MyTubeApi } from "./mytube/endpoints.js";
-import { createMcpServer } from "./server.js";
+import { createMcpServerFactory } from "./server.js";
 import { runStdio, startHttp } from "./transport.js";
 
 const main = async (): Promise<void> => {
@@ -21,13 +21,13 @@ const main = async (): Promise<void> => {
   }, 10 * 60_000);
   refreshTimer.unref();
 
+  const createServer = createMcpServerFactory(api, config, logger);
   if (config.transport === "stdio") {
-    const registered = createMcpServer(api, config, logger);
-    await runStdio(registered);
+    runStdio(createServer, logger);
     return;
   }
 
-  await startHttp(config, logger, () => createMcpServer(api, config, logger));
+  await startHttp(config, logger, createServer);
 };
 
 main().catch((error: unknown) => {

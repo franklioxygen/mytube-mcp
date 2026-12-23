@@ -1,3 +1,4 @@
+import type { SdkLogger } from "@modelcontextprotocol/server";
 import type { Config, LogLevel } from "./config.js";
 
 const rank: Record<LogLevel, number> = {
@@ -50,6 +51,15 @@ export const createLogger = (config: Pick<Config, "logLevel">): Logger => {
     warn: (message, context) => write("warn", message, context),
     info: (message, context) => write("info", message, context),
     debug: (message, context) => write("debug", message, context),
+  };
+};
+
+/** Route SDK diagnostics to stderr. The SDK defaults to `console`, whose debug output would corrupt stdio's stdout. */
+export const createSdkLogger = (logger: Logger): SdkLogger => {
+  const format = (args: unknown[]): string => args.map((arg) => arg instanceof Error ? arg.message : String(arg)).join(" ");
+  return {
+    debug: (...args) => logger.debug("MCP SDK diagnostic", { detail: format(args) }),
+    warn: (...args) => logger.warn("MCP SDK diagnostic", { detail: format(args) }),
   };
 };
 

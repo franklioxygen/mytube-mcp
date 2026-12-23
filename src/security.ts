@@ -70,15 +70,39 @@ export class ConcurrencyLimiter {
   public constructor(private readonly max: number) {}
 
   public async run<T>(task: () => Promise<T>): Promise<T> {
-    if (this.active >= this.max) {
-      await new Promise<void>((resolve) => this.waiters.push(resolve));
-    }
-    this.active += 1;
+    await this.acquire();
     try {
       return await task();
     } finally {
+      this.release();
+    }
+  }
+
+  /** Give up the caller's slot while it only waits, so idle polling cannot starve other work. */
+  public async yieldDuring<T>(task: () => Promise<T>): Promise<T> {
+    this.release();
+    try {
+      return await task();
+    } finally {
+      await this.acquire();
+    }
+  }
+
+  private async acquire(): Promise<void> {
+    if (this.active < this.max) {
+      this.active += 1;
+      return;
+    }
+    // release() hands its slot straight to the waiter, so `active` stays unchanged here.
+    await new Promise<void>((resolve) => this.waiters.push(resolve));
+  }
+
+  private release(): void {
+    const next = this.waiters.shift();
+    if (next) {
+      next();
+    } else {
       this.active -= 1;
-      this.waiters.shift()?.();
     }
   }
 }
